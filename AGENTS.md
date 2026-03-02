@@ -14,6 +14,7 @@ When committing changes to the project, follow these rules:
     - For documentation updates, use exactly: `Documentation` as the summary.
     - For code cleanups (removing unused code, imports, fixing linter warnings, etc. without invasive refactoring), use
       exactly: `Code Cleanup` as the summary.
+    - For adding or updating tests without functional code changes, use exactly: `Test coverage` as the summary.
     - For updates to AI agent context, conversation history, distilled rules, or project meta files (such as .specstory,
       .cursor, AGENTS.md or similar), use exactly: `AI Context` as the summary. Do not mix these with other changes.
 - Content:

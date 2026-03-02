@@ -40,7 +40,7 @@ interface JsonRpcResponse {
 /** Fields on a Goal object that should always be scalar strings. */
 const STRING_FIELDS = new Set(['title', 'description', 'state', 'priority', 'assignee'])
 
-function collapseObjectToString(obj: unknown): string {
+export function collapseObjectToString(obj: unknown): string {
   if (typeof obj === 'string') return obj
   if (obj == null) return ''
   if (typeof obj !== 'object') return String(obj)
@@ -55,7 +55,7 @@ function collapseObjectToString(obj: unknown): string {
     .join('\n')
 }
 
-function fixGoalObject(obj: Record<string, unknown>): Record<string, unknown> {
+export function fixGoalObject(obj: Record<string, unknown>): Record<string, unknown> {
   const fixed = { ...obj }
   for (const field of STRING_FIELDS) {
     if (field in fixed && typeof fixed[field] === 'object' && fixed[field] !== null) {
@@ -65,7 +65,7 @@ function fixGoalObject(obj: Record<string, unknown>): Record<string, unknown> {
   return fixed
 }
 
-function fixYamlArtifacts(data: unknown): unknown {
+export function fixYamlArtifacts(data: unknown): unknown {
   if (Array.isArray(data)) {
     return data.map((item) =>
       typeof item === 'object' && item !== null
