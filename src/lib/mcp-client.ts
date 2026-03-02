@@ -1,4 +1,3 @@
-import yaml from 'js-yaml'
 import type {
   Goal,
   ListGoalsFilters,
@@ -6,8 +5,8 @@ import type {
   UpdateGoalInput,
 } from '@/types'
 
-// In dev, Vite proxies /mcp -> http://localhost:8080 (see vite.config.ts)
-const MCP_BASE_PATH = '/mcp'
+// In dev, Vite proxies /mcp -> http://localhost:8080/mcp (see vite.config.ts)
+const MCP_ENDPOINT = '/mcp'
 
 // --- JSON-RPC types ---
 
@@ -31,10 +30,10 @@ interface JsonRpcResponse {
   }
 }
 
-// --- YAML post-processing ---
-// The server's toDisplayYaml() doesn't quote strings containing colons,
-// so js-yaml mis-parses e.g. `title:\n  Phase 0: Discovery` as
-// { title: { "Phase 0": "Discovery" } } instead of { title: "Phase 0: Discovery" }.
+// --- JSON post-processing ---
+// The server's toDisplayJson() doesn't properly quote strings containing colons
+// in titles, so Jackson serializes e.g. "Phase 0: Discovery" as
+// { "Phase 0": "Discovery" } instead of a flat string.
 // This function detects and collapses those back into strings.
 
 /** Fields on a Goal object that should always be scalar strings. */
@@ -65,7 +64,7 @@ export function fixGoalObject(obj: Record<string, unknown>): Record<string, unkn
   return fixed
 }
 
-export function fixYamlArtifacts(data: unknown): unknown {
+export function fixJsonArtifacts(data: unknown): unknown {
   if (Array.isArray(data)) {
     return data.map((item) =>
       typeof item === 'object' && item !== null
@@ -79,150 +78,74 @@ export function fixYamlArtifacts(data: unknown): unknown {
   return data
 }
 
-// --- SSE Session Manager ---
+// --- Streamable HTTP Client ---
 
-type PendingRequest = {
-  resolve: (value: JsonRpcResponse) => void
-  reject: (reason: Error) => void
-}
-
-class McpSseClient {
-  private eventSource: EventSource | null = null
-  private sessionEndpoint: string | null = null
+class McpHttpClient {
+  private sessionId: string | null = null
   private initialized = false
-  private connecting = false
+  private initializing = false
+  private initPromise: Promise<void> | null = null
   private requestId = 0
-  private pendingRequests = new Map<number, PendingRequest>()
-  private connectPromise: Promise<void> | null = null
 
   /**
-   * Ensure we have an active SSE session. Idempotent — if already
-   * connected and initialized, resolves immediately.
+   * Ensure we have an active session. Idempotent — if already
+   * initialized, resolves immediately.
    */
-  async ensureConnected(): Promise<void> {
-    if (this.initialized && this.eventSource?.readyState === EventSource.OPEN) {
-      return
+  async ensureInitialized(): Promise<void> {
+    if (this.initialized) return
+
+    // If an init attempt is already in flight, wait for it
+    if (this.initPromise) {
+      return this.initPromise
     }
 
-    // If a connection attempt is already in flight, wait for it
-    if (this.connectPromise) {
-      return this.connectPromise
-    }
-
-    this.connectPromise = this.connect()
+    this.initPromise = this.initialize()
     try {
-      await this.connectPromise
+      await this.initPromise
     } finally {
-      this.connectPromise = null
+      this.initPromise = null
     }
   }
 
-  private async connect(): Promise<void> {
-    if (this.connecting) return
-    this.connecting = true
-
-    // Tear down any previous connection
-    this.disconnect()
+  private async initialize(): Promise<void> {
+    if (this.initializing) return
+    this.initializing = true
 
     try {
-      // Step 1: Open SSE stream and wait for `endpoint` event
-      const sessionEndpoint = await this.openSseStream()
-      this.sessionEndpoint = sessionEndpoint
-
-      // Step 2: Send `initialize` JSON-RPC
-      await this.sendInitialize()
-
-      // Step 3: Send `notifications/initialized` (no response expected)
-      await this.sendNotification('notifications/initialized')
-
-      this.initialized = true
-      console.log('[MCP] Session established:', this.sessionEndpoint)
-    } catch (err) {
-      this.disconnect()
-      throw err
-    } finally {
-      this.connecting = false
-    }
-  }
-
-  private openSseStream(): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      const es = new EventSource(MCP_BASE_PATH)
-
-      const timeout = setTimeout(() => {
-        es.close()
-        reject(new Error('Timed out waiting for MCP endpoint event'))
-      }, 10_000)
-
-      es.addEventListener('endpoint', (event: MessageEvent) => {
-        clearTimeout(timeout)
-        // data is something like "?sessionId=<uuid>"
-        const endpoint = (event.data as string).trim()
-        resolve(endpoint)
+      // Step 1: Send `initialize` JSON-RPC
+      const response = await this.postRequest('initialize', {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: {
+          name: 'goals-app-ui',
+          version: '0.1.0',
+        },
       })
 
-      es.onerror = () => {
-        // If we haven't received the endpoint yet, this is a connection failure
-        if (!this.sessionEndpoint) {
-          clearTimeout(timeout)
-          es.close()
-          reject(new Error('Failed to connect to MCP server SSE stream'))
-          return
-        }
-
-        // If we were already connected, try to reconnect
-        console.warn('[MCP] SSE connection lost, will reconnect on next call')
-        this.initialized = false
-        this.sessionEndpoint = null
-        // Reject any pending requests
-        for (const [id, pending] of this.pendingRequests) {
-          pending.reject(new Error('SSE connection lost'))
-          this.pendingRequests.delete(id)
-        }
+      if (response.error) {
+        throw new Error(`MCP initialize failed: ${response.error.message}`)
       }
 
-      es.onmessage = (event: MessageEvent) => {
-        // Default "message" events carry JSON-RPC responses
-        try {
-          const response: JsonRpcResponse = JSON.parse(event.data as string)
-          if (response.id != null) {
-            const pending = this.pendingRequests.get(response.id)
-            if (pending) {
-              this.pendingRequests.delete(response.id)
-              pending.resolve(response)
-            }
-          }
-        } catch {
-          console.warn('[MCP] Failed to parse SSE message:', event.data)
-        }
-      }
+      console.log('[MCP] Initialized:', response.result)
 
-      this.eventSource = es
-    })
-  }
+      // Step 2: Send `notifications/initialized` (no response expected)
+      await this.postNotification('notifications/initialized')
 
-  private async sendInitialize(): Promise<void> {
-    const response = await this.sendRequest('initialize', {
-      protocolVersion: '2024-11-05',
-      capabilities: {},
-      clientInfo: {
-        name: 'goals-app-ui',
-        version: '0.1.0',
-      },
-    })
-
-    if (response.error) {
-      throw new Error(`MCP initialize failed: ${response.error.message}`)
+      this.initialized = true
+      console.log('[MCP] Session established:', this.sessionId)
+    } catch (err) {
+      this.sessionId = null
+      this.initialized = false
+      throw err
+    } finally {
+      this.initializing = false
     }
-
-    console.log('[MCP] Initialized:', response.result)
   }
 
   /**
-   * Send a JSON-RPC request (with id) and wait for the response
-   * on the SSE stream.
+   * Send a JSON-RPC request (with id) and return the response.
    */
-  private sendRequest(
+  private async postRequest(
     method: string,
     params?: Record<string, unknown>,
   ): Promise<JsonRpcResponse> {
@@ -235,41 +158,41 @@ class McpSseClient {
       ...(params !== undefined && { params }),
     }
 
-    return new Promise<JsonRpcResponse>((resolve, reject) => {
-      // Register the pending request BEFORE sending, so we don't miss the response
-      this.pendingRequests.set(id, { resolve, reject })
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json, text/event-stream',
+    }
 
-      const timeout = setTimeout(() => {
-        this.pendingRequests.delete(id)
-        reject(new Error(`MCP request timed out: ${method} (id=${id})`))
-      }, 30_000)
+    if (this.sessionId) {
+      headers['mcp-session-id'] = this.sessionId
+    }
 
-      // Wrap resolve/reject to clear timeout
-      const originalResolve = resolve
-      const originalReject = reject
-      this.pendingRequests.set(id, {
-        resolve: (value) => {
-          clearTimeout(timeout)
-          originalResolve(value)
-        },
-        reject: (reason) => {
-          clearTimeout(timeout)
-          originalReject(reason)
-        },
-      })
-
-      this.postJsonRpc(request).catch((err) => {
-        clearTimeout(timeout)
-        this.pendingRequests.delete(id)
-        reject(err)
-      })
+    const response = await fetch(MCP_ENDPOINT, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(request),
     })
+
+    // Capture session ID from response header
+    const newSessionId = response.headers.get('mcp-session-id')
+    if (newSessionId) {
+      this.sessionId = newSessionId
+    }
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      throw new Error(
+        `MCP POST failed (${response.status}): ${text || response.statusText}`,
+      )
+    }
+
+    return await response.json()
   }
 
   /**
    * Send a JSON-RPC notification (no id, no response expected).
    */
-  private async sendNotification(
+  private async postNotification(
     method: string,
     params?: Record<string, unknown>,
   ): Promise<void> {
@@ -279,44 +202,32 @@ class McpSseClient {
       ...(params !== undefined && { params }),
     }
 
-    await this.postJsonRpc(request)
-  }
-
-  private async postJsonRpc(request: JsonRpcRequest): Promise<void> {
-    if (!this.sessionEndpoint) {
-      throw new Error('No MCP session endpoint available')
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json, text/event-stream',
     }
 
-    const url = `${MCP_BASE_PATH}/${this.sessionEndpoint}`
-    const response = await fetch(url, {
+    if (this.sessionId) {
+      headers['mcp-session-id'] = this.sessionId
+    }
+
+    const response = await fetch(MCP_ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(request),
     })
 
-    if (!response.ok) {
-      const text = await response.text().catch(() => '')
-      throw new Error(
-        `MCP POST failed (${response.status}): ${text || response.statusText}`,
-      )
+    // Capture session ID from response header
+    const newSessionId = response.headers.get('mcp-session-id')
+    if (newSessionId) {
+      this.sessionId = newSessionId
     }
 
-    // Some MCP transports (e.g. Streamable HTTP) return the JSON-RPC
-    // response in the POST body instead of on the SSE stream.
-    const contentType = response.headers.get('content-type') ?? ''
-    if (contentType.includes('application/json') && request.id != null) {
-      try {
-        const body: JsonRpcResponse = await response.json()
-        if (body.id != null) {
-          const pending = this.pendingRequests.get(body.id)
-          if (pending) {
-            this.pendingRequests.delete(body.id)
-            pending.resolve(body)
-          }
-        }
-      } catch {
-        // Not valid JSON — fall through, response will arrive on SSE
-      }
+    if (!response.ok && response.status !== 202) {
+      const text = await response.text().catch(() => '')
+      throw new Error(
+        `MCP notification failed (${response.status}): ${text || response.statusText}`,
+      )
     }
   }
 
@@ -327,9 +238,9 @@ class McpSseClient {
     toolName: string,
     args: Record<string, unknown> = {},
   ): Promise<unknown> {
-    await this.ensureConnected()
+    await this.ensureInitialized()
 
-    const response = await this.sendRequest('tools/call', {
+    const response = await this.postRequest('tools/call', {
       name: toolName,
       arguments: args,
     })
@@ -345,42 +256,27 @@ class McpSseClient {
 
     const text = content[0].text
 
-    // Try JSON first, then YAML, then return raw text
+    // Server returns JSON content
     try {
-      return JSON.parse(text)
+      const parsed = JSON.parse(text)
+      return fixJsonArtifacts(parsed)
     } catch {
-      // Server returns YAML (via toDisplayYaml)
-      try {
-        const yamlResult = yaml.load(text)
-        return fixYamlArtifacts(yamlResult)
-      } catch {
-        return text
-      }
+      return text
     }
   }
 
   /**
-   * Tear down the SSE connection.
+   * Reset the client session (e.g. on server restart).
    */
-  disconnect(): void {
-    if (this.eventSource) {
-      this.eventSource.close()
-      this.eventSource = null
-    }
-    this.sessionEndpoint = null
+  reset(): void {
+    this.sessionId = null
     this.initialized = false
-
-    // Reject any pending requests
-    for (const [id, pending] of this.pendingRequests) {
-      pending.reject(new Error('MCP client disconnected'))
-      this.pendingRequests.delete(id)
-    }
   }
 }
 
 // --- Singleton client instance ---
 
-const client = new McpSseClient()
+const client = new McpHttpClient()
 
 // Expose for debugging in dev console
 if (typeof window !== 'undefined') {

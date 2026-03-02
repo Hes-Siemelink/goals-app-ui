@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   collapseObjectToString,
   fixGoalObject,
-  fixYamlArtifacts,
+  fixJsonArtifacts,
 } from '@/lib/mcp-client'
 
 describe('collapseObjectToString', () => {
@@ -123,39 +123,39 @@ describe('fixGoalObject', () => {
   })
 })
 
-describe('fixYamlArtifacts', () => {
+describe('fixJsonArtifacts', () => {
   it('fixes an array of goal objects', () => {
     const data = [
       { id: 1, title: { 'Phase 0': 'Design' }, state: 'todo' },
       { id: 2, title: 'Normal title', state: 'completed' },
     ]
-    const result = fixYamlArtifacts(data) as Array<Record<string, unknown>>
+    const result = fixJsonArtifacts(data) as Array<Record<string, unknown>>
     expect(result[0].title).toBe('Phase 0: Design')
     expect(result[1].title).toBe('Normal title')
   })
 
   it('fixes a single goal object', () => {
     const data = { id: 1, title: { 'Phase 1': 'Scaffolding' }, state: 'todo' }
-    const result = fixYamlArtifacts(data) as Record<string, unknown>
+    const result = fixJsonArtifacts(data) as Record<string, unknown>
     expect(result.title).toBe('Phase 1: Scaffolding')
   })
 
   it('passes through primitives unchanged', () => {
-    expect(fixYamlArtifacts('hello')).toBe('hello')
-    expect(fixYamlArtifacts(42)).toBe(42)
-    expect(fixYamlArtifacts(null)).toBeNull()
-    expect(fixYamlArtifacts(undefined)).toBeUndefined()
+    expect(fixJsonArtifacts('hello')).toBe('hello')
+    expect(fixJsonArtifacts(42)).toBe(42)
+    expect(fixJsonArtifacts(null)).toBeNull()
+    expect(fixJsonArtifacts(undefined)).toBeUndefined()
   })
 
   it('passes through arrays with non-object items', () => {
     const data = [1, 'two', null]
-    const result = fixYamlArtifacts(data)
+    const result = fixJsonArtifacts(data)
     expect(result).toEqual([1, 'two', null])
   })
 
-  it('handles a realistic YAML-parsed goal list', () => {
-    // Simulates what js-yaml produces from the server's YAML output
-    const yamlParsed = [
+  it('handles a realistic JSON-parsed goal list from the server', () => {
+    // Simulates what the server's toDisplayJson() produces for goals with colons in titles
+    const serverParsed = [
       {
         id: 24,
         title: { 'Phase 0': 'Discovery & Design' },
@@ -181,7 +181,7 @@ describe('fixYamlArtifacts', () => {
       },
     ]
 
-    const result = fixYamlArtifacts(yamlParsed) as Array<
+    const result = fixJsonArtifacts(serverParsed) as Array<
       Record<string, unknown>
     >
     expect(result[0].title).toBe('Phase 0: Discovery & Design')
