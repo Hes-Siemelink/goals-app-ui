@@ -3,7 +3,25 @@ import {
   stateConfig,
   priorityConfig,
   formatRelativeTime,
+  buildGoalTree,
+  filterGoalTree,
+  getExpandedIdsForFilter,
 } from '@/lib/goal-utils'
+import type { Goal } from '@/types'
+
+function makeGoal(overrides: Partial<Goal> & { id: number }): Goal {
+  return {
+    title: `Goal ${overrides.id}`,
+    description: '',
+    state: 'todo',
+    priority: 'medium',
+    assignee: null,
+    parent_id: null,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    ...overrides,
+  }
+}
 
 describe('stateConfig', () => {
   it('has entries for all three goal states', () => {
@@ -113,5 +131,153 @@ describe('formatRelativeTime', () => {
     // Should be a formatted date, not a relative string
     expect(result).not.toContain('ago')
     expect(result).not.toBe('just now')
+  })
+})
+
+describe('buildGoalTree', () => {
+  it('returns empty array for empty input', () => {
+    expect(buildGoalTree([])).toEqual([])
+  })
+
+  it('places root goals at top level', () => {
+    const goals = [makeGoal({ id: 1 }), makeGoal({ id: 2 })]
+    const tree = buildGoalTree(goals)
+    expect(tree).toHaveLength(2)
+    expect(tree[0].goal.id).toBe(1)
+    expect(tree[1].goal.id).toBe(2)
+  })
+
+  it('nests children under their parents', () => {
+    const goals = [
+      makeGoal({ id: 1 }),
+      makeGoal({ id: 2, parent_id: 1 }),
+      makeGoal({ id: 3, parent_id: 1 }),
+    ]
+    const tree = buildGoalTree(goals)
+    expect(tree).toHaveLength(1)
+    expect(tree[0].children).toHaveLength(2)
+    expect(tree[0].children[0].goal.id).toBe(2)
+    expect(tree[0].children[1].goal.id).toBe(3)
+  })
+
+  it('treats orphans (parent not in list) as roots', () => {
+    const goals = [makeGoal({ id: 5, parent_id: 999 })]
+    const tree = buildGoalTree(goals)
+    expect(tree).toHaveLength(1)
+    expect(tree[0].goal.id).toBe(5)
+  })
+
+  it('sorts by priority (high first), then by id', () => {
+    const goals = [
+      makeGoal({ id: 1, priority: 'low' }),
+      makeGoal({ id: 2, priority: 'high' }),
+      makeGoal({ id: 3, priority: 'medium' }),
+    ]
+    const tree = buildGoalTree(goals)
+    expect(tree.map((n) => n.goal.id)).toEqual([2, 3, 1])
+  })
+
+  it('sorts children within each parent', () => {
+    const goals = [
+      makeGoal({ id: 1 }),
+      makeGoal({ id: 10, parent_id: 1, priority: 'low' }),
+      makeGoal({ id: 11, parent_id: 1, priority: 'high' }),
+    ]
+    const tree = buildGoalTree(goals)
+    expect(tree[0].children.map((n) => n.goal.id)).toEqual([11, 10])
+  })
+
+  it('supports multi-level nesting', () => {
+    const goals = [
+      makeGoal({ id: 1 }),
+      makeGoal({ id: 2, parent_id: 1 }),
+      makeGoal({ id: 3, parent_id: 2 }),
+    ]
+    const tree = buildGoalTree(goals)
+    expect(tree).toHaveLength(1)
+    expect(tree[0].children).toHaveLength(1)
+    expect(tree[0].children[0].children).toHaveLength(1)
+    expect(tree[0].children[0].children[0].goal.id).toBe(3)
+  })
+})
+
+describe('filterGoalTree', () => {
+  const goals = [
+    makeGoal({ id: 1, state: 'completed', priority: 'high' }),
+    makeGoal({ id: 2, parent_id: 1, state: 'todo', priority: 'medium' }),
+    makeGoal({
+      id: 3,
+      parent_id: 1,
+      state: 'in_progress',
+      priority: 'high',
+    }),
+    makeGoal({ id: 4, state: 'todo', priority: 'low' }),
+  ]
+  const tree = buildGoalTree(goals)
+
+  it('returns full tree when filters are "all"', () => {
+    const result = filterGoalTree(tree, { state: 'all', priority: 'all' })
+    expect(result).toBe(tree) // same reference, not filtered
+  })
+
+  it('filters by state, keeping parents with matching children', () => {
+    const result = filterGoalTree(tree, { state: 'todo' })
+    // Goal 1 (completed) is kept because child 2 is todo; Goal 4 is todo
+    expect(result).toHaveLength(2)
+    expect(result[0].goal.id).toBe(1)
+    expect(result[0].children).toHaveLength(1)
+    expect(result[0].children[0].goal.id).toBe(2)
+    expect(result[1].goal.id).toBe(4)
+  })
+
+  it('filters by priority', () => {
+    const result = filterGoalTree(tree, { priority: 'high' })
+    // Goal 1 (high) and its child 3 (high); Goal 4 (low) excluded
+    expect(result).toHaveLength(1)
+    expect(result[0].goal.id).toBe(1)
+    expect(result[0].children).toHaveLength(1)
+    expect(result[0].children[0].goal.id).toBe(3)
+  })
+
+  it('filters by both state and priority', () => {
+    const result = filterGoalTree(tree, {
+      state: 'in_progress',
+      priority: 'high',
+    })
+    // Only goal 3 matches both, so goal 1 is kept as parent
+    expect(result).toHaveLength(1)
+    expect(result[0].goal.id).toBe(1)
+    expect(result[0].children).toHaveLength(1)
+    expect(result[0].children[0].goal.id).toBe(3)
+  })
+
+  it('returns empty when nothing matches', () => {
+    const result = filterGoalTree(tree, {
+      state: 'completed',
+      priority: 'low',
+    })
+    expect(result).toHaveLength(0)
+  })
+})
+
+describe('getExpandedIdsForFilter', () => {
+  const goals = [
+    makeGoal({ id: 1, state: 'completed', priority: 'high' }),
+    makeGoal({ id: 2, parent_id: 1, state: 'todo', priority: 'medium' }),
+    makeGoal({ id: 3, state: 'todo', priority: 'low' }),
+  ]
+  const tree = buildGoalTree(goals)
+
+  it('returns empty set when no filters active', () => {
+    const ids = getExpandedIdsForFilter(tree, { state: 'all', priority: 'all' })
+    expect(ids.size).toBe(0)
+  })
+
+  it('returns parent ids that have matching descendants', () => {
+    const ids = getExpandedIdsForFilter(tree, { state: 'todo' })
+    // Goal 1 should be expanded because child 2 is todo
+    expect(ids.has(1)).toBe(true)
+    expect(ids.has(2)).toBe(false)
+    expect(ids.has(3)).toBe(false)
   })
 })
