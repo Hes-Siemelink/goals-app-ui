@@ -300,6 +300,24 @@ class McpSseClient {
         `MCP POST failed (${response.status}): ${text || response.statusText}`,
       )
     }
+
+    // Some MCP transports (e.g. Streamable HTTP) return the JSON-RPC
+    // response in the POST body instead of on the SSE stream.
+    const contentType = response.headers.get('content-type') ?? ''
+    if (contentType.includes('application/json') && request.id != null) {
+      try {
+        const body: JsonRpcResponse = await response.json()
+        if (body.id != null) {
+          const pending = this.pendingRequests.get(body.id)
+          if (pending) {
+            this.pendingRequests.delete(body.id)
+            pending.resolve(body)
+          }
+        }
+      } catch {
+        // Not valid JSON — fall through, response will arrive on SSE
+      }
+    }
   }
 
   /**

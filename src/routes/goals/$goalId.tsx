@@ -1,12 +1,9 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { GoalDetail } from '@/components/goals/GoalDetail'
+import { createFileRoute, Outlet } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/goals/$goalId')({
-  component: GoalDetailPage,
+  component: GoalIdLayout,
 })
 
-function GoalDetailPage() {
-  const { goalId } = Route.useParams()
-
-  return <GoalDetail goalId={Number(goalId)} />
+function GoalIdLayout() {
+  return <Outlet />
 }

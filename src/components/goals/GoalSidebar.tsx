@@ -14,7 +14,6 @@ import {
 } from '@/components/ui/select'
 import {
   stateConfig,
-  priorityConfig,
   buildGoalTree,
   filterGoalTree,
   getExpandedIdsForFilter,
@@ -27,7 +26,6 @@ function GoalItem({ goal, depth = 0 }: { goal: Goal; depth?: number }) {
   const params = useParams({ strict: false })
   const isActive = params.goalId === String(goal.id)
   const state = stateConfig[goal.state]
-  const priority = priorityConfig[goal.priority]
 
   return (
     <Link
@@ -43,12 +41,6 @@ function GoalItem({ goal, depth = 0 }: { goal: Goal; depth?: number }) {
         title={state.label}
       />
       <span className="min-w-0 flex-1 truncate">{goal.title}</span>
-      <span
-        className={`shrink-0 text-xs font-bold ${priority.className}`}
-        title={`${priority.label} priority`}
-      >
-        {priority.indicator}
-      </span>
     </Link>
   )
 }

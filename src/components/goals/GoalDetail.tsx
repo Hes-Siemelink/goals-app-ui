@@ -1,10 +1,9 @@
 import { useNavigate, Link } from '@tanstack/react-router'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
   Pencil,
   Trash2,
-  Play,
-  CheckCircle2,
-  RotateCcw,
   User,
   Calendar,
   Clock,
@@ -19,7 +18,6 @@ import {
   useDeleteGoal,
 } from '@/hooks/useGoals'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -34,11 +32,18 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   stateConfig,
   priorityConfig,
   formatRelativeTime,
 } from '@/lib/goal-utils'
-import type { Goal, GoalState } from '@/types'
+import type { Goal, GoalState, GoalPriority } from '@/types'
 
 function GoalDetailSkeleton() {
   return (
@@ -55,55 +60,6 @@ function GoalDetailSkeleton() {
       </div>
     </div>
   )
-}
-
-function StateTransitionButton({
-  goal,
-  onTransition,
-  isPending,
-}: {
-  goal: Goal
-  onTransition: (newState: GoalState) => void
-  isPending: boolean
-}) {
-  switch (goal.state) {
-    case 'todo':
-      return (
-        <Button
-          size="sm"
-          onClick={() => onTransition('in_progress')}
-          disabled={isPending}
-        >
-          <Play className="mr-1 h-3 w-3" />
-          Start
-        </Button>
-      )
-    case 'in_progress':
-      return (
-        <Button
-          size="sm"
-          variant="default"
-          className="bg-green-600 hover:bg-green-700"
-          onClick={() => onTransition('completed')}
-          disabled={isPending}
-        >
-          <CheckCircle2 className="mr-1 h-3 w-3" />
-          Complete
-        </Button>
-      )
-    case 'completed':
-      return (
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => onTransition('todo')}
-          disabled={isPending}
-        >
-          <RotateCcw className="mr-1 h-3 w-3" />
-          Reopen
-        </Button>
-      )
-  }
 }
 
 export function GoalDetail({ goalId }: { goalId: number }) {
@@ -140,7 +96,6 @@ export function GoalDetail({ goalId }: { goalId: number }) {
   }
 
   const state = stateConfig[goal.state]
-  const priority = priorityConfig[goal.priority]
   const currentGoalId = goal.id
 
   function handleStateTransition(newState: GoalState) {
@@ -152,6 +107,20 @@ export function GoalDetail({ goalId }: { goalId: number }) {
         },
         onError: () => {
           toast.error('Failed to update goal state')
+        },
+      },
+    )
+  }
+
+  function handlePriorityChange(newPriority: GoalPriority) {
+    updateGoal.mutate(
+      { id: currentGoalId, priority: newPriority },
+      {
+        onSuccess: () => {
+          toast.success(`Priority set to ${priorityConfig[newPriority].label}`)
+        },
+        onError: () => {
+          toast.error('Failed to update priority')
         },
       },
     )
@@ -187,13 +156,11 @@ export function GoalDetail({ goalId }: { goalId: number }) {
 
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
-        <h2 className="text-2xl font-bold">{goal.title}</h2>
+        <div className="flex items-baseline gap-3">
+          <span className="text-muted-foreground text-sm font-mono">#{goal.id}</span>
+          <h2 className="text-2xl font-bold">{goal.title}</h2>
+        </div>
         <div className="flex shrink-0 gap-2">
-          <StateTransitionButton
-            goal={goal}
-            onTransition={handleStateTransition}
-            isPending={updateGoal.isPending}
-          />
           <Button
             variant="outline"
             size="sm"
@@ -249,20 +216,52 @@ export function GoalDetail({ goalId }: { goalId: number }) {
         </div>
       </div>
 
-      {/* Badges */}
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Badge variant={state.badgeVariant}>
-          <span
-            className={`mr-1.5 inline-block h-2 w-2 rounded-full ${state.dotClass}`}
-          />
-          {state.label}
-        </Badge>
-        <Badge variant="outline">
-          <span className={`mr-1 font-bold ${priority.className}`}>
-            {priority.indicator}
-          </span>
-          {priority.label} priority
-        </Badge>
+      {/* Inline state and priority dropdowns */}
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Select
+          value={goal.state}
+          onValueChange={(v) => handleStateTransition(v as GoalState)}
+          disabled={updateGoal.isPending}
+        >
+          <SelectTrigger className="h-7 w-auto gap-1.5 px-2.5 text-xs font-medium">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(Object.entries(stateConfig) as [GoalState, typeof state][]).map(
+              ([value, config]) => (
+                <SelectItem key={value} value={value}>
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full ${config.dotClass}`}
+                    />
+                    {config.label}
+                  </span>
+                </SelectItem>
+              ),
+            )}
+          </SelectContent>
+        </Select>
+        <Select
+          value={goal.priority}
+          onValueChange={(v) => handlePriorityChange(v as GoalPriority)}
+          disabled={updateGoal.isPending}
+        >
+          <SelectTrigger className="h-7 w-auto gap-1.5 px-2.5 text-xs font-medium">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(
+              Object.entries(priorityConfig) as [
+                GoalPriority,
+                typeof priority,
+              ][]
+            ).map(([value, config]) => (
+              <SelectItem key={value} value={value}>
+                {config.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       <Separator className="my-4" />
@@ -270,9 +269,7 @@ export function GoalDetail({ goalId }: { goalId: number }) {
       {/* Description */}
       {goal.description && (
         <div className="prose prose-sm dark:prose-invert max-w-none">
-          <p className="text-sm leading-relaxed whitespace-pre-wrap">
-            {goal.description}
-          </p>
+          <Markdown remarkPlugins={[remarkGfm]}>{goal.description}</Markdown>
         </div>
       )}
 
@@ -314,7 +311,6 @@ export function GoalDetail({ goalId }: { goalId: number }) {
             <div className="space-y-1">
               {childGoals.map((child) => {
                 const childState = stateConfig[child.state]
-                const childPriority = priorityConfig[child.priority]
                 return (
                   <Link
                     key={child.id}
@@ -328,11 +324,6 @@ export function GoalDetail({ goalId }: { goalId: number }) {
                     />
                     <span className="min-w-0 flex-1 truncate">
                       {child.title}
-                    </span>
-                    <span
-                      className={`shrink-0 text-xs font-bold ${childPriority.className}`}
-                    >
-                      {childPriority.indicator}
                     </span>
                   </Link>
                 )
