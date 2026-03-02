@@ -10,11 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as GoalsNewRouteImport } from './routes/goals/new'
 import { Route as GoalsGoalIdRouteImport } from './routes/goals/$goalId'
+import { Route as GoalsGoalIdEditRouteImport } from './routes/goals/$goalId.edit'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GoalsNewRoute = GoalsNewRouteImport.update({
+  id: '/goals/new',
+  path: '/goals/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GoalsGoalIdRoute = GoalsGoalIdRouteImport.update({
@@ -22,31 +29,43 @@ const GoalsGoalIdRoute = GoalsGoalIdRouteImport.update({
   path: '/goals/$goalId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GoalsGoalIdEditRoute = GoalsGoalIdEditRouteImport.update({
+  id: '/edit',
+  path: '/edit',
+  getParentRoute: () => GoalsGoalIdRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/goals/$goalId': typeof GoalsGoalIdRoute
+  '/goals/$goalId': typeof GoalsGoalIdRouteWithChildren
+  '/goals/new': typeof GoalsNewRoute
+  '/goals/$goalId/edit': typeof GoalsGoalIdEditRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/goals/$goalId': typeof GoalsGoalIdRoute
+  '/goals/$goalId': typeof GoalsGoalIdRouteWithChildren
+  '/goals/new': typeof GoalsNewRoute
+  '/goals/$goalId/edit': typeof GoalsGoalIdEditRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/goals/$goalId': typeof GoalsGoalIdRoute
+  '/goals/$goalId': typeof GoalsGoalIdRouteWithChildren
+  '/goals/new': typeof GoalsNewRoute
+  '/goals/$goalId/edit': typeof GoalsGoalIdEditRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/goals/$goalId'
+  fullPaths: '/' | '/goals/$goalId' | '/goals/new' | '/goals/$goalId/edit'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/goals/$goalId'
-  id: '__root__' | '/' | '/goals/$goalId'
+  to: '/' | '/goals/$goalId' | '/goals/new' | '/goals/$goalId/edit'
+  id: '__root__' | '/' | '/goals/$goalId' | '/goals/new' | '/goals/$goalId/edit'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  GoalsGoalIdRoute: typeof GoalsGoalIdRoute
+  GoalsGoalIdRoute: typeof GoalsGoalIdRouteWithChildren
+  GoalsNewRoute: typeof GoalsNewRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -58,6 +77,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/goals/new': {
+      id: '/goals/new'
+      path: '/goals/new'
+      fullPath: '/goals/new'
+      preLoaderRoute: typeof GoalsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/goals/$goalId': {
       id: '/goals/$goalId'
       path: '/goals/$goalId'
@@ -65,12 +91,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GoalsGoalIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/goals/$goalId/edit': {
+      id: '/goals/$goalId/edit'
+      path: '/edit'
+      fullPath: '/goals/$goalId/edit'
+      preLoaderRoute: typeof GoalsGoalIdEditRouteImport
+      parentRoute: typeof GoalsGoalIdRoute
+    }
   }
 }
 
+interface GoalsGoalIdRouteChildren {
+  GoalsGoalIdEditRoute: typeof GoalsGoalIdEditRoute
+}
+
+const GoalsGoalIdRouteChildren: GoalsGoalIdRouteChildren = {
+  GoalsGoalIdEditRoute: GoalsGoalIdEditRoute,
+}
+
+const GoalsGoalIdRouteWithChildren = GoalsGoalIdRoute._addFileChildren(
+  GoalsGoalIdRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  GoalsGoalIdRoute: GoalsGoalIdRoute,
+  GoalsGoalIdRoute: GoalsGoalIdRouteWithChildren,
+  GoalsNewRoute: GoalsNewRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
