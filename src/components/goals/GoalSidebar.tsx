@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo, useEffect } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
-import { Plus, ChevronRight, ChevronDown, Filter, X } from 'lucide-react'
+import { Plus, ChevronRight, ChevronDown, Filter, X, Moon, Sun } from 'lucide-react'
 import { useGoals } from '@/hooks/useGoals'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -21,6 +21,7 @@ import {
   type GoalFilters,
 } from '@/lib/goal-utils'
 import type { Goal, GoalState, GoalPriority } from '@/types'
+import { useTheme } from 'next-themes'
 
 function GoalItem({ goal, depth = 0 }: { goal: Goal; depth?: number }) {
   const params = useParams({ strict: false })
@@ -125,6 +126,7 @@ export function GoalSidebar() {
     state: 'all',
     priority: 'all',
   })
+  const { theme, setTheme } = useTheme()
 
   const hasActiveFilters =
     (filters.state && filters.state !== 'all') ||
@@ -176,6 +178,14 @@ export function GoalSidebar() {
             title="Filter goals"
           >
             <Filter className="h-4 w-4" />
+          </Button>
+          <Button 
+            variant="ghost" 
+            size="icon" 
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            title="Toggle dark mode"
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </Button>
           <Button variant="ghost" size="icon" asChild>
             <Link to="/goals/new">
